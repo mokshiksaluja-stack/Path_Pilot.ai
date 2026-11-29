@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-pathpilot_db}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -24,7 +24,7 @@ services:
     container_name: pathpilot-redis
     restart: always
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     networks:
@@ -44,7 +44,12 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-pathpilot_db}?schema=public
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
     ports:
-      - "5002:5002"
+      - "127.0.0.1:${CORE_SERVICE_PORT:-5002}:5002"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5002/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,9 +77,9 @@ services:
       XAI_MODEL: ${XAI_MODEL:-grok-4.3}
       REDIS_URL: redis://redis:6379/0
       CACHE_TTL_SECONDS: 604800
-      CORS_ORIGIN: http://localhost:3000
+      CORS_ORIGIN: http://localhost:${CLIENT_PORT:-3000}
     ports:
-      - "5001:5001"
+      - "127.0.0.1:${AI_SERVICE_PORT:-5001}:5001"
     depends_on:
       redis:
         condition: service_healthy
@@ -95,16 +100,16 @@ services:
       REDIS_PORT: 6379
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
-      CORS_ORIGIN: http://localhost:3000
+      CORS_ORIGIN: http://localhost:${CLIENT_PORT:-3000}
       RATE_LIMIT_WINDOW_SECONDS: 60
       RATE_LIMIT_MAX_REQUESTS: 30
     ports:
-      - "5050:5050"
+      - "127.0.0.1:${GATEWAY_PORT:-5050}:5050"
     depends_on:
       redis:
         condition: service_healthy
       roadmap-core:
-        condition: service_started
+        condition: service_healthy
       ai-orchestrator:
         condition: service_started
     networks:
@@ -114,8 +119,7 @@ services:
     build: ./notification-worker
     restart: unless-stopped
     environment:
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
+      REDIS_URL: redis://redis:6379
       QUEUE_NAME: daily_reminder_queue
       CORE_SERVICE_URL: http://roadmap-core:5002
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
@@ -125,6 +129,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-mock}
       META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v27.0}
       META_WHATSAPP_PHONE_NUMBER_ID: ${META_WHATSAPP_PHONE_NUMBER_ID:-}
@@ -133,7 +138,7 @@ services:
       redis:
         condition: service_healthy
       roadmap-core:
-        condition: service_started
+        condition: service_healthy
     networks:
       - pathpilot-network
 
@@ -142,8 +147,7 @@ services:
     command: ["node", "src/scheduler.js"]
     restart: unless-stopped
     environment:
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
+      REDIS_URL: redis://redis:6379
       QUEUE_NAME: daily_reminder_queue
       CORE_SERVICE_URL: http://roadmap-core:5002
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
@@ -161,10 +165,10 @@ services:
     build:
       context: ./client
       args:
-        VITE_API_GATEWAY_URL: http://localhost:5050
+        VITE_API_GATEWAY_URL: http://localhost:${GATEWAY_PORT:-5050}
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "127.0.0.1:${CLIENT_PORT:-3000}:80"
     depends_on:
       - api-gateway
     networks:

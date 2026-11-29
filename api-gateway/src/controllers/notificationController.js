@@ -1,5 +1,4 @@
-const REDIS_HOST = process.env.REDIS_HOST || 'localhost';
-const REDIS_PORT = parseInt(process.env.REDIS_PORT || '6379', 10);
+const redis = require('../config/redis');
 const QUEUE_NAME = process.env.NOTIFICATION_QUEUE_NAME || 'daily_reminder_queue';
 
 let notificationQueue;
@@ -7,8 +6,9 @@ function getNotificationQueue() {
   if (!notificationQueue) {
     const { Queue } = require('bullmq');
     notificationQueue = new Queue(QUEUE_NAME, {
-      connection: { host: REDIS_HOST, port: REDIS_PORT, maxRetriesPerRequest: null },
+      connection: redis,
     });
+    notificationQueue.on('error', (err) => console.error('Notification queue error:', err.name));
   }
   return notificationQueue;
 }
@@ -39,16 +39,25 @@ class NotificationController {
       } = req.body;
 
       const normalizedChannel = String(channel).toUpperCase();
+      const production = process.env.NODE_ENV === 'production';
       const allowedChannels = ['EMAIL', 'WHATSAPP'];
       const allowedTypes = ['DAILY_REMINDER', 'STREAK_DANGER', 'MILESTONE_COMPLETED', 'SCHEDULE_ADAPTED'];
       if (!allowedChannels.includes(normalizedChannel) || !allowedTypes.includes(type)) {
         return res.status(400).json({ success: false, message: 'Unsupported notification channel or type' });
       }
+      if (production && normalizedChannel === 'EMAIL' &&
+          [recipient, userEmail].some((address) =>
+            address && String(address).trim().toLowerCase() !== req.user.email)) {
+        return res.status(403).json({ success: false, message: 'Send reminders to your account email' });
+      }
+      if (production && normalizedChannel === 'WHATSAPP') {
+        return res.status(400).json({ success: false, message: 'WhatsApp is unavailable in production' });
+      }
       if (normalizedChannel === 'WHATSAPP' && !(recipient || userPhone)) {
         return res.status(400).json({ success: false, message: 'A WhatsApp recipient is required' });
       }
 
-      const targetUserId = userId || req.user?.id || '97bf8b88-5ad7-44eb-a935-81ea1ee996b1';
+      const targetUserId = req.user?.id || userId;
       const targetUserName = userName || req.user?.name || 'Alex Developer';
       const targetUserEmail = userEmail || req.user?.email || 'alex@pathpilot.ai';
 
@@ -59,7 +68,7 @@ class NotificationController {
           channel: normalizedChannel,
           userId: targetUserId,
           userName: targetUserName,
-          userEmail: normalizedChannel === 'EMAIL' ? (recipient || targetUserEmail) : targetUserEmail,
+          userEmail: production ? req.user.email : (recipient || targetUserEmail),
           userPhone: normalizedChannel === 'WHATSAPP' ? (recipient || userPhone) : userPhone,
           taskTitle: taskTitle || payload.taskTitle || 'Complete your daily learning goal',
           estimatedMins: estimatedMins || payload.estimatedMins || 30,
@@ -72,6 +81,8 @@ class NotificationController {
         {
           attempts: 3,
           backoff: { type: 'exponential', delay: 1000 },
+          removeOnComplete: { age: 86400, count: 1000 },
+          removeOnFail: { age: 604800, count: 5000 },
         }
       );
 

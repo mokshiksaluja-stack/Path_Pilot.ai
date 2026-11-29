@@ -59,3 +59,50 @@ test('daily reminder sweep queues one idempotent email per candidate', async () 
     global.fetch = originalFetch;
   }
 });
+
+test('notification worker supports ACL credentials and TLS in managed Redis URLs', () => {
+  const originalUrl = process.env.REDIS_URL;
+  process.env.REDIS_URL = 'rediss://worker:fake%40password@redis.example.test:6380/2';
+  try {
+    const { connectionConfig, redisClient } = require('../notification-worker/src/config/redis');
+    assert.equal(connectionConfig.host, 'redis.example.test');
+    assert.equal(connectionConfig.port, 6380);
+    assert.equal(connectionConfig.username, 'worker');
+    assert.equal(connectionConfig.password, 'fake@password');
+    assert.equal(connectionConfig.db, 2);
+    assert.deepEqual(connectionConfig.tls, {});
+    redisClient.disconnect();
+  } finally {
+    if (originalUrl === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = originalUrl;
+  }
+});
+
+test('HTTPS email uses a stable idempotency key when BullMQ retries', async () => {
+  const originalFetch = global.fetch;
+  const originalKey = process.env.RESEND_API_KEY;
+  const originalSender = process.env.EMAIL_FROM;
+  process.env.RESEND_API_KEY = 'fake-key';
+  process.env.EMAIL_FROM = 'PathPilot <learning@example.com>';
+  global.fetch = async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    assert.equal(options.headers['Idempotency-Key'], 'pathpilot/daily-email-123');
+    assert.deepEqual(JSON.parse(options.body).to, ['learner@example.com']);
+    return { ok: true, json: async () => ({ id: 'fake-email-id' }) };
+  };
+  try {
+    const service = require('../notification-worker/src/services/notificationService');
+    const receipt = await service.deliverEmail({
+      to: 'learner@example.com', subject: 'Study today', body: 'Review load balancing',
+      jobId: 'daily-email-123',
+    });
+    assert.equal(receipt.mode, 'LIVE_RESEND');
+    assert.equal(receipt.messageId, 'fake-email-id');
+  } finally {
+    global.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = originalKey;
+    if (originalSender === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = originalSender;
+  }
+});

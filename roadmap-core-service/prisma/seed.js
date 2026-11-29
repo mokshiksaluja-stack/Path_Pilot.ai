@@ -2,6 +2,10 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_ENVIRONMENT_ID ||
+      (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true')) {
+    throw new Error('Demo seeding resets the database and is intended for disposable local databases');
+  }
   console.log('🌱 Seeding PathPilot database...');
 
   // Clean up existing data

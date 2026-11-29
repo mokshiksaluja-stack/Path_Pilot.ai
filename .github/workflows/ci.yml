@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci-placeholder-not-a-production-secret
+      INTERNAL_SERVICE_TOKEN: ci-placeholder-not-a-production-token
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pathpilot_db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm --prefix client ci
+      - run: npm --prefix notification-worker ci
+      - run: npm --prefix roadmap-core-service ci
+      - run: python -m venv ai-orchestrator-service/.venv
+      - run: ai-orchestrator-service/.venv/bin/python -m pip install -r ai-orchestrator-service/requirements.txt
+      - run: npm run check
+      - run: npm --prefix roadmap-core-service exec -- prisma validate --schema roadmap-core-service/prisma/schema.prisma
+      - run: docker compose config -q
+      - name: Run container smoke tests
+        env:
+          GEMINI_API_KEY: ci-placeholder-with-no-provider-access
+        run: |
+          docker compose up --build -d --wait --wait-timeout 120
+          curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:5050/health
+          docker compose exec -T -e ALLOW_DEMO_SEED=true roadmap-core npm run db:seed
+          npm run test:e2e
+      - name: Print service logs on failure
+        if: failure()
+        env:
+          GEMINI_API_KEY: ci-placeholder-with-no-provider-access
+        run: docker compose logs --tail 100

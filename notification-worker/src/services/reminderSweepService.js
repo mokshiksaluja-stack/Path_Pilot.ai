@@ -3,6 +3,7 @@ const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'pathpilot-
 
 async function runDailyReminderSweep(notificationQueue, runDate = new Date()) {
   const response = await fetch(`${CORE_SERVICE_URL}/api/v1/core/internal/reminders/daily`, {
+    signal: AbortSignal.timeout(10000),
     headers: { 'x-internal-service-token': INTERNAL_SERVICE_TOKEN },
   });
   if (!response.ok) {

@@ -12,7 +12,11 @@ const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'pathpilot-
 class NotificationService {
   constructor() {
     this.mailer = null;
-    this.initMailer();
+    this.resendKey = process.env.RESEND_API_KEY;
+    if (this.resendKey && !process.env.EMAIL_FROM) {
+      throw new Error('EMAIL_FROM must be set when using Resend');
+    }
+    if (!this.resendKey) this.initMailer();
   }
 
   /**
@@ -24,10 +28,12 @@ class NotificationService {
 
     if (user && pass) {
       this.mailer = nodemailer.createTransport({
-        service: process.env.SMTP_SERVICE || 'gmail',
+        ...(process.env.SMTP_SERVICE ? { service: process.env.SMTP_SERVICE } : {}),
         host: process.env.SMTP_HOST || 'smtp.gmail.com',
         port: parseInt(process.env.SMTP_PORT || '465', 10),
         secure: process.env.SMTP_SECURE !== 'false',
+        connectionTimeout: 10000,
+        socketTimeout: 20000,
         auth: {
           user: user.trim(),
           pass: pass.trim().replace(/\s+/g, ''), // Strip spaces if pasted as "abcd efgh ijkl mnop"
@@ -44,7 +50,7 @@ class NotificationService {
    * Processes and delivers a notification job.
    * @param {Object} data Job payload
    */
-  async processNotification(data) {
+  async processNotification(data, jobId) {
     const {
       userId,
       channel = 'EMAIL',
@@ -68,6 +74,7 @@ class NotificationService {
           subject: messageContent.subject,
           body: messageContent.body,
           data,
+          jobId,
         });
       } else if (channel.toUpperCase() === 'WHATSAPP') {
         deliveryReceipt = await this.deliverWhatsApp({ to: userPhone, text: messageContent });
@@ -97,7 +104,27 @@ class NotificationService {
   /**
    * Dispatches Email via real Nodemailer or mock provider
    */
-  async deliverEmail({ to, subject, body, data }) {
+  async deliverEmail({ to, subject, body, data, jobId }) {
+    if (this.resendKey) {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          Authorization: `Bearer ${this.resendKey}`,
+          'Content-Type': 'application/json',
+          ...(jobId ? { 'Idempotency-Key': `pathpilot/${jobId}` } : {}),
+        },
+        body: JSON.stringify({
+          from: process.env.EMAIL_FROM,
+          to: [to],
+          subject,
+          text: body,
+        }),
+      });
+      if (!response.ok) throw new Error(`Resend returned HTTP ${response.status}`);
+      const receipt = await response.json();
+      return { messageId: receipt.id, delivered: true, mode: 'LIVE_RESEND' };
+    }
     if (this.mailer) {
       try {
         const fromAddress = process.env.EMAIL_FROM || process.env.SMTP_USER;
@@ -219,6 +246,7 @@ class NotificationService {
     try {
       const response = await fetch(`${CORE_SERVICE_URL}/api/v1/core/notifications/log`, {
         method: 'POST',
+        signal: AbortSignal.timeout(5000),
         headers: {
           'Content-Type': 'application/json',
           'x-internal-service-token': INTERNAL_SERVICE_TOKEN,
