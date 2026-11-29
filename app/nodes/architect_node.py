@@ -16,9 +16,9 @@ async def architect_node(state: GraphState) -> dict[str, Any]:
     - Formulates the pedagogical summary and chronological milestone blueprints.
     - Writes `roadmap_summary` and `milestones` to the shared GraphState.
     """
-    print("=" * 70)
-    print("NODE: ROADMAP ARCHITECT (MILESTONES BLUEPRINT)")
-    print("=" * 70)
+    logger.info("======================================================================")
+    logger.info("NODE: ROADMAP ARCHITECT (MILESTONES BLUEPRINT)")
+    logger.info("======================================================================")
 
     user_query = state.get("user_query", "")
     target_days = state.get("target_days", 30)
@@ -54,10 +54,17 @@ async def architect_node(state: GraphState) -> dict[str, Any]:
             "roadmap_summary": response.roadmap_summary,
             "milestones": [m.model_dump() for m in response.milestones],
             "retry_count": state.get("retry_count", 0),
+            "agent_trace": [*state.get("agent_trace", []), {
+                "agent": "Roadmap Architect", "status": "PASSED",
+                "detail": f"Designed {len(response.milestones)} milestone phases",
+            }],
         }
 
     except Exception as ex:
         logger.error("❌ Error in architect_node: %s", ex, exc_info=True)
         return {
-            "error_message": f"Architect Node failed: {str(ex)}"
+            "error_message": f"Architect Node failed: {str(ex)}",
+            "agent_trace": [*state.get("agent_trace", []), {
+                "agent": "Roadmap Architect", "status": "FAILED", "detail": str(ex)
+            }],
         }

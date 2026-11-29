@@ -16,6 +16,7 @@ class MilestoneBlueprint(BaseModel):
     )
     focus_areas: list[str] = Field(
         ...,
+        min_length=1,
         description="Key architectural concepts, technical deliverables, and core skills covered in this phase"
     )
     day_range: str = Field(

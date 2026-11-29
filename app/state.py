@@ -25,6 +25,8 @@ class GraphState(TypedDict, total=False):
     milestones: list[dict[str, Any]]        # Chronological milestone phases (from Architect)
     formatted_tasks: list[dict[str, Any]]   # Atomic 15-30m daily micro-tasks (from Decomposer)
     verified_resources: list[dict[str, Any]]# Curated documentation/tutorial links (from Curator)
+    agent_trace: list[dict[str, Any]]       # Ordered audit trail of specialized agent outcomes
+    provider_trace: list[dict[str, Any]]    # Per-call provider failover and latency diagnostics
 
     # ---------------------------------------------------------------------------
     # 3. Critic & Self-Correction Feedback Loop Controls

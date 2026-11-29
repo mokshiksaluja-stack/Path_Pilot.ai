@@ -1,6 +1,8 @@
 import hashlib
 import json
 import logging
+import re
+import unicodedata
 from typing import Any, Optional
 import redis.asyncio as aioredis
 from app.config.settings import get_settings
@@ -58,7 +60,20 @@ def generate_roadmap_cache_key(
     Generates a deterministic SHA-256 cache key from normalized goal parameters.
     Format: roadmap:cache:<sha256_hex>
     """
-    raw_signature = f"{title.strip().lower()}:{target_days}:{float(daily_hours)}:{skill_level.strip().lower()}"
+    # v3 canonicalizes visually identical input so whitespace/Unicode differences
+    # cannot silently bypass the deterministic roadmap cache.
+    normalized_title = re.sub(
+        r"\s+",
+        " ",
+        unicodedata.normalize("NFKC", title).strip().casefold(),
+    )
+    normalized_level = re.sub(
+        r"\s+",
+        " ",
+        unicodedata.normalize("NFKC", skill_level).strip().casefold(),
+    )
+    normalized_hours = f"{float(daily_hours):.3f}"
+    raw_signature = f"v3:{normalized_title}:{int(target_days)}:{normalized_hours}:{normalized_level}"
     hashed_signature = hashlib.sha256(raw_signature.encode("utf-8")).hexdigest()
     return f"roadmap:cache:{hashed_signature}"
 
@@ -74,7 +89,7 @@ async def get_cached_roadmap(cache_key: str) -> Optional[dict[str, Any]]:
     try:
         cached_val = await _redis_client.get(cache_key)
         if cached_val:
-            logger.info("⚡ [CACHE HIT] Retrieved roadmap for key: %s in <15ms", cache_key)
+            logger.info("⚡ [CACHE HIT] Retrieved roadmap for key: %s", cache_key)
             return json.loads(cached_val)
         logger.info("🔍 [CACHE MISS] No cached roadmap found for key: %s", cache_key)
         return None

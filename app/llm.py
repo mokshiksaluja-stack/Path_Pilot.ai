@@ -1,37 +1,13 @@
 import logging
-from functools import lru_cache
 from typing import Any, TypeVar
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import HumanMessage
+from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel
-from app.config.settings import get_settings
+from app.providers import get_provider_router
 
 logger = logging.getLogger("ai-orchestrator.llm")
 
 T = TypeVar("T", bound=BaseModel)
-
-
-@lru_cache()
-def get_chat_model(
-    temperature: float = 0.2,
-    max_output_tokens: int = 8192,
-) -> ChatGoogleGenerativeAI:
-    """
-    Singleton provider for ChatGoogleGenerativeAI (Google Gemini 2.5 Flash).
-    Cached with LRU cache to prevent re-instantiating HTTP client pools.
-    """
-    settings = get_settings()
-
-    if not settings.GEMINI_API_KEY:
-        logger.warning(
-            "GEMINI_API_KEY is not configured in .env. LLM calls will fail until an API key is provided."
-        )
-
-    return ChatGoogleGenerativeAI(
-        model=settings.GEMINI_MODEL,
-        google_api_key=settings.GEMINI_API_KEY or "DUMMY_KEY_FOR_INITIALIZATION",
-        temperature=temperature,
-        max_output_tokens=max_output_tokens,
-    )
 
 
 async def ainvoke_structured_llm(
@@ -50,15 +26,25 @@ async def ainvoke_structured_llm(
     Returns:
         Instance of schema (Pydantic model) populated with validated model predictions.
     """
-    model = get_chat_model(temperature=temperature)
-    structured_model = model.with_structured_output(schema)
-    
-    try:
-        response = await structured_model.ainvoke(prompt)
-        return response
-    except Exception as exc:
-        logger.error("Structured LLM invocation failed for schema %s: %s", schema.__name__, exc)
-        raise
+    parser = PydanticOutputParser(pydantic_object=schema)
+    if hasattr(prompt, "to_messages"):
+        messages = list(prompt.to_messages())
+    elif isinstance(prompt, list):
+        messages = list(prompt)
+    else:
+        messages = [HumanMessage(content=str(prompt))]
+
+    messages.append(HumanMessage(content=(
+        "Return only one valid JSON object. Do not use Markdown fences or commentary. "
+        "Follow this nested schema exactly:\n" + parser.get_format_instructions()
+    )))
+
+    return await get_provider_router().ainvoke_structured(
+        messages,
+        schema,
+        temperature=temperature,
+        max_output_tokens=8192,
+    )
 
 
 def invoke_structured_llm(
@@ -69,6 +55,6 @@ def invoke_structured_llm(
     """
     Synchronous variant for test scripts or blocking invocations.
     """
-    model = get_chat_model(temperature=temperature)
-    structured_model = model.with_structured_output(schema)
-    return structured_model.invoke(prompt)
+    raise RuntimeError(
+        "Synchronous LLM invocation is disabled; use ainvoke_structured_llm so provider failover remains active."
+    )
