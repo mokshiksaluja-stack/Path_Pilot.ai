@@ -50,6 +50,7 @@ Your mission is to decompose milestone focus areas into actionable, atomic 15–
 4. **Day Number Continuity**:
    - Tasks must strictly map to calendar days starting at Day 1 through Day {target_days}.
    - Do NOT skip days. Do NOT overlap milestones on the same day.
+   - Return at least one task for every day and at least one task for every supplied milestone.
 5. **Hands-On Actionability**:
    - Write clear, instructive descriptions that tell the learner *what to code* or *what to test*, not passive academic theory.
 

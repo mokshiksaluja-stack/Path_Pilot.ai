@@ -20,6 +20,7 @@ class GoalRequest(BaseModel):
         ...,
         min_length=3,
         max_length=150,
+        alias="goalTitle",
         description="The target learning goal, e.g., 'Master React & Node.js'",
         examples=["Master React and Node.js in 30 Days"]
     )
@@ -75,3 +76,17 @@ class ReAdaptRequest(BaseModel):
         description="Estimated number of missed study days to rebalance",
         examples=[3]
     )
+
+
+class NotesTask(BaseModel):
+    title: str = Field(..., min_length=3, max_length=200)
+    description: str = Field(..., min_length=5, max_length=2000)
+
+
+class MilestoneNotesRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    goal_title: str = Field(..., alias="goalTitle", min_length=3, max_length=200)
+    milestone_title: str = Field(..., alias="milestoneTitle", min_length=3, max_length=200)
+    skill_level: SkillLevel = Field(default=SkillLevel.BEGINNER, alias="skillLevel")
+    tasks: list[NotesTask] = Field(..., min_length=1, max_length=30)

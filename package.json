@@ -1,0 +1,14 @@
+{
+  "name": "pathpilot-ai",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n gateway,core,ai,worker,scheduler,client \"npm --prefix api-gateway start\" \"npm --prefix roadmap-core-service start\" \"cd ai-orchestrator-service && .venv/bin/uvicorn main:app --host 0.0.0.0 --port 5001\" \"npm --prefix notification-worker start\" \"npm --prefix notification-worker run scheduler\" \"npm --prefix client run dev\"",
+    "test": "node --test tests/contracts.test.js && cd ai-orchestrator-service && .venv/bin/python -m unittest discover -s tests -v",
+    "test:e2e": "node tests/e2e-smoke.mjs",
+    "check": "npm test && npm --prefix client run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

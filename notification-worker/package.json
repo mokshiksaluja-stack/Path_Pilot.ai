@@ -1,0 +1,21 @@
+{
+  "name": "notification-worker",
+  "version": "1.0.0",
+  "description": "BullMQ & Redis Background Worker for Student Study Nudges and Streak Alerts",
+  "main": "src/worker.js",
+  "scripts": {
+    "start": "node src/worker.js",
+    "scheduler": "node src/scheduler.js",
+    "dev": "nodemon src/worker.js",
+    "enqueue:test": "node src/scheduler.js --test"
+  },
+  "dependencies": {
+    "bullmq": "^5.21.2",
+    "dotenv": "^16.4.5",
+    "ioredis": "^5.4.1",
+    "nodemailer": "^10.5.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.7"
+  }
+}

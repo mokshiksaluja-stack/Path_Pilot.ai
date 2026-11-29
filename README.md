@@ -1,130 +1,147 @@
-# 🚀 PathPilot AI — Adaptive Agentic Learning Acceleration Platform
+# PathPilot AI
 
-> **PathPilot AI** is an adaptive, multi-agent learning acceleration platform engineered for self-taught developers, engineering students, and career switchers. Unlike static roadmaps, PathPilot decomposes complex goals into personalized timelines with atomic 15–30 minute daily micro-tasks, adapts dynamically when learners fall behind, and caches repeated queries in under 15ms.
+PathPilot turns a learning goal into a persisted, adaptive roadmap of short daily tasks. The application includes authenticated multi-agent roadmap generation, PostgreSQL progress and streak tracking, schedule rebalancing, Redis caching and rate limiting, milestone revision notes, and BullMQ notification jobs.
 
----
+## Architecture
 
-## 🏗️ System Architecture
+| Service | Port | Responsibility |
+| --- | ---: | --- |
+| React client | 3000 | Roadmap generation, canvas, tasks, rebalance and notifications |
+| API gateway | 5050 | JWT auth, rate limits, orchestration and reverse proxying |
+| AI orchestrator | 5001 | LangGraph roadmap and notes agents with Gemini, Groq, OpenRouter, and optional xAI failover |
+| Roadmap core | 5002 | Prisma/PostgreSQL users, goals, tasks, streaks and audit logs |
+| Notification worker / scheduler | background | BullMQ delivery plus durable cron-based daily email scheduling |
+| PostgreSQL / Redis | 5432 / 6379 | Durable state / cache and queue |
 
-PathPilot AI is built as a **Distributed Microservices Architecture** designed for high fault tolerance, independent scalability, and clean separation of concerns.
+The primary generation flow is:
 
-```mermaid
-graph TD
-    Client["React 18 + Vite SPA (:3000)"] <-->|HTTP / REST| Gateway["API Gateway (:5050)"]
-    Gateway <-->|JWT Auth & Token Bucket Rate Limit| RedisBroker[("Redis 7 Broker & Cache :6379")]
-    Gateway <-->|Internal REST :5002| CoreService["Roadmap Core Service (:5002)"]
-    CoreService <-->|Prisma ORM| PostgresDB[("PostgreSQL 16 Database :5432")]
-    Gateway <-->|Internal REST :5001| AIService["AI Orchestrator Service (:5001)"]
-    AIService <-->|Google Gemini 2.5 Flash| GeminiAPI["Gemini API"]
-    AIService <-->|15ms SHA-256 Cache| RedisBroker
-    Gateway -->|Publish Notification Jobs| RedisBroker
-    RedisBroker <-->|BullMQ Queue| WorkerService["Notification Worker Service"]
-    WorkerService -->|Nudges| ExternalNudge["WhatsApp / Email Gateway"]
-```
+`client → POST /api/v1/goals/generate → gateway → AI orchestrator → gateway → core service → PostgreSQL → client`
 
----
+This guarantees that a successful UI result is already persisted. Provider or persistence failures are returned to the UI; the client does not substitute mock roadmaps.
 
-## 📦 Microservices Matrix
+Fresh roadmap generation passes through four ordered specialists: Roadmap Architect, Task Decomposer, Resource Curator, and Schedule Reviewer. Cache hits intentionally reuse a previously approved result instead of spending four more model calls. A fifth, optional Milestone Notes Synthesizer runs only when a learner clicks **Create revision notes** after completing a milestone.
 
-| Microservice | Port | Stack | Key Responsibilities |
-| :--- | :--- | :--- | :--- |
-| **`client`** | `3000` | React 18, Vite, Tailwind CSS, React Flow | Interactive visual node trees, daily task checklists, streak trackers. |
-| **`api-gateway`** | `5050` | Node.js, Express, Redis | Single reverse proxy entry point, JWT auth, token-bucket rate limiter (10 req/min). |
-| **`roadmap-core-service`** | `5002` | Node.js, Express, Prisma ORM, PostgreSQL 16 | Relational persistence (`User`, `Goal`, `Roadmap`, `Milestone`, `DailyTask`, `UserProgress`, `Streak`). |
-| **`ai-orchestrator-service`** | `5001` | Python 3.12, FastAPI, LangGraph, Gemini 2.5 Flash | Multi-agent state machine, atomic daily task decomposition, self-correcting critic loops, 15ms Redis caching. |
-| **`notification-worker`** | N/A | Node.js, BullMQ, Redis | Asynchronous background reminder queue (`daily_reminder_queue`) delivering email & WhatsApp nudges. |
+Every agent call uses the configured provider chain independently. The default order is `Gemini → Groq → OpenRouter Free`; missing credentials are skipped, transient failures place that provider on a short cooldown, and the next provider is tried automatically. Responses include a non-sensitive `providerTrace` with provider, model, outcome, latency, and fallback attempts.
 
----
+The Gemini adapter calls Google's current REST structured-output API directly, so the service does not depend on the retired `google.generativeai` SDK.
 
-## 🧠 AI Orchestrator Service Deep Dive (`ai-orchestrator-service/`)
+Roadmap responses include measured cache diagnostics (`HIT`, `MISS_STORED`, or `MISS_NOT_STORED`), lookup latency, and a non-sensitive key fingerprint. Cached requests reopen an identical saved goal instead of creating another duplicate roadmap for the same user.
 
-The **AI Orchestrator Service** replaces fragile monolithic prompts with a **pure LangGraph State Machine** coordinating specialized agent roles.
+Each generated task has a specific written resource and a video option. Only the earliest incomplete learning day can be opened, and its scheduled date must have arrived; the same rule is enforced in both the UI and the core service.
 
-### 📐 LangGraph Workflow
+## Configuration
 
-```mermaid
-graph TD
-    START([START]) --> Architect["1. Roadmap Architect Node<br/>(milestone blueprints & pedagogical strategy)"]
-    Architect --> Decomposer["2. Micro-Task Decomposer Node<br/>(slices milestones into atomic 15-30m daily tasks)"]
-    Decomposer --> Curator["3. Resource Curator Node<br/>(attaches verified documentation & reference links)"]
-    Curator --> Reviewer["4. Schedule Reviewer Critic Node<br/>(audits total daily task minutes against daily_hours budget)"]
-    
-    Reviewer -->|Conditional Edge: Valid & Within Budget| END([END: Compiled Roadmap])
-    Reviewer -->|Conditional Edge: Over Budget & Retries < 2| Decomposer
-```
+Copy each service's `.env.example` to `.env`. Never commit the resulting files.
 
-### 📂 Directory Architecture
+Required production values:
 
-```
-ai-orchestrator-service/
-├── .env.example                # Sample environment variables
-├── requirements.txt            # Locked dependencies (LangGraph, FastAPI, Redis, etc.)
-└── app/
-    ├── config/
-    │   └── settings.py         # Pydantic BaseSettings singleton (12-factor configuration)
-    ├── state.py                # GraphState TypedDict (Shared memory across all nodes)
-    ├── llm.py                  # Gemini 2.5 Flash provider + ainvoke_structured_llm helper
-    ├── router.py               # Conditional edge routing logic (route_after_review)
-    ├── graph.py                # StateGraph workflow assembly and compilation
-    ├── schemas/                # Pydantic input/output contracts
-    │   ├── request_schema.py   # GoalRequest & ReAdaptRequest (with camelCase aliases)
-    │   └── roadmap_schema.py   # TaskSchema, MilestoneSchema, RoadmapSchema
-    ├── prompts/                # Modular, versioned prompt templates
-    │   ├── architect_prompt.py # Milestone blueprint generation prompt & schema
-    │   └── decomposer_prompt.py# Atomic 15-30 min task prompt with critic feedback injection
-    ├── nodes/                  # Pure LangGraph processing nodes
-    │   ├── architect_node.py   # Formulates milestone blueprints and curriculum summary
-    │   └── decomposer_node.py  # Deconstructs milestones into daily micro-tasks
-    └── services/
-        └── redis_cache.py      # Deterministic SHA-256 query caching (<15ms cache hits)
-```
+- `JWT_SECRET`: at least 32 random characters.
+- `INTERNAL_SERVICE_TOKEN`: the same random value in the gateway and core service.
+- At least one of `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, or `XAI_API_KEY`.
+- `AI_PROVIDER_ORDER`: comma-separated failover order; default `gemini,groq,openrouter`. Add `xai` to use Grok.
+- `AI_PROVIDER_COOLDOWN_SECONDS`: how long a quota-limited or unavailable provider is skipped; default 60 seconds.
+- `DATABASE_URL` and `REDIS_URL`.
+- `CORS_ORIGIN`: the exact client origin.
 
-### ⚡ Key Engineering Highlights
+SMTP variables are optional. Without them, email is simulated while queue processing and PostgreSQL audit logging remain live.
 
-1. **Self-Correction Feedback Loop**:
-   - The Reviewer node acts as an in-graph Critic. If the total task duration for any day exceeds the learner's `daily_hours` budget, the conditional edge routes execution back to the Decomposer node with actionable diagnostic guidance.
-2. **In-Memory Circuit Breaker**:
-   - The shared `GraphState` tracks `retry_count`. Retries are hard-capped to 2, ensuring bounded API spend and preventing infinite loops.
-3. **Sub-15ms Redis Caching**:
-   - Goal requests generate a deterministic SHA-256 signature (`title:target_days:daily_hours:skill_level`). Duplicate queries bypass LLM inference entirely and return cached roadmaps in under 15ms.
-4. **Relational Schema Alignment**:
-   - Output schemas map 1-to-1 with PostgreSQL Prisma entities (`Milestone`, `DailyTask`), eliminating data-mapping bugs when transmitting payloads to the Core Service.
+Automatic email reminders are registered as a durable BullMQ job scheduler. Configure `DAILY_REMINDER_CRON` (default `0 9 * * *`) and `REMINDER_TIMEZONE` (default `Asia/Kolkata`). Each run selects at most one due task per learner and uses a per-user/per-date job ID to prevent duplicate reminders.
 
----
+WhatsApp uses one of two explicit modes:
 
-## 🛠️ Quickstart & Local Setup
+- `WHATSAPP_PROVIDER=mock` (default) simulates delivery and records the audit as `SIMULATED`.
+- `WHATSAPP_PROVIDER=meta` sends through the Meta WhatsApp Cloud API. Set `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_ACCESS_TOKEN`, and optionally `META_GRAPH_API_VERSION` (defaults to `v27.0`).
 
-### Prerequisites
-- Docker & Docker Compose
-- Node.js 18+ & npm
-- Python 3.12+
+For live WhatsApp, configure a Meta business app, WhatsApp sender number, permanent access token, and approved/opted-in recipients. Provider errors are retried by BullMQ and recorded as `FAILED`; mock jobs are never reported as delivered.
 
-### 1. Start Infrastructure (PostgreSQL & Redis)
+## Local setup
+
+Prerequisites: Node.js 20+, Python 3.12, PostgreSQL 16, and Redis 7.
+
 ```bash
-docker compose up -d postgres-db redis-broker
-```
+# Infrastructure
+docker compose up -d postgres redis
 
-### 2. Run Roadmap Core Service (:5002)
-```bash
+# Database
 cd roadmap-core-service
-cp .env.example .env
-npm install
-npx prisma migrate dev --name init
-npm run dev
+npm ci
+npx prisma generate
+npx prisma migrate deploy
+npm run db:seed
+
+# AI service
+cd ../ai-orchestrator-service
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-### 3. Run AI Orchestrator Service (:5001)
+Start each process in its own terminal:
+
 ```bash
-cd ai-orchestrator-service
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Add your GEMINI_API_KEY in .env
-uvicorn app.main:app --host 0.0.0.0 --port 5001 --reload
+cd roadmap-core-service && npm start
+cd api-gateway && npm start
+cd ai-orchestrator-service && .venv/bin/uvicorn main:app --host 0.0.0.0 --port 5001
+cd notification-worker && npm start
+cd notification-worker && npm run scheduler
+cd client && npm run dev
 ```
 
----
+Open `http://localhost:3000`. New learners can create an account from the first-roadmap flow and start with a zero-day streak. The seeded demo account remains available at `alex@pathpilot.ai` / `Password123!`.
 
-## 📄 License
-MIT License. Built with ❤️ for developers accelerating their mastery.
+## Containers
+
+The complete stack has Dockerfiles and can be started from the repository root. Create a root `.env` from `.env.example`, set all required secrets, then run:
+
+```bash
+docker compose up --build
+docker compose exec roadmap-core npm run db:seed
+```
+
+The compose configuration refuses to start without the JWT and internal-service secrets. Configure at least one AI provider key before generating an uncached roadmap. The client remains at `http://localhost:3000`.
+
+## Verification
+
+Unit and contract checks:
+
+```bash
+npm test
+npm --prefix client run build
+cd roadmap-core-service && npx prisma validate
+```
+
+With all services running, the smoke test verifies health, invalid and valid login, zero-streak registration, goal retrieval, task completion idempotency, adaptive schedule persistence, notification validation and queue metrics:
+
+```bash
+npm run test:e2e
+```
+
+To include a real, uncached provider-chain generation and PostgreSQL persistence check:
+
+```bash
+RUN_LIVE_AI=1 npm run test:e2e
+```
+
+External notification delivery is disabled in the normal smoke test. To explicitly test a real email recipient, set both `RUN_NOTIFICATION_DELIVERY=1` and `TEST_NOTIFICATION_EMAIL`.
+
+## Key API routes
+
+- `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `GET /api/v1/auth/me`
+- `POST /api/v1/goals/generate`
+- `POST /api/v1/goals/:goalId/re-adapt`
+- `POST /api/v1/goals/milestones/:milestoneId/notes`
+- `GET /api/v1/core/users/:userId/goals`
+- `GET /api/v1/core/goals/:goalId`
+- `PATCH /api/v1/core/tasks/:taskId/complete`
+- `POST /api/v1/notifications/enqueue`
+- `GET /api/v1/notifications/queue-status`
+
+All routes except login and registration require `Authorization: Bearer <JWT>`. Ownership is enforced in the core service using the authenticated user identity forwarded by the gateway.
+
+## Operational notes
+
+- Database changes are committed under `roadmap-core-service/prisma/migrations`; use `prisma migrate deploy` outside development.
+- Redis cache failures degrade to uncached generation. Rate limiting intentionally fails open if Redis is unavailable so authentication and learning progress are not blocked.
+- AI provider failures automatically advance through the configured chain. An error surfaces only after all configured providers fail; `/health` reports provider order, configuration, models, and cooldown state without exposing keys.
+- Task completion is idempotent and uses one database transaction for task state, progress log and streak update. Future days return HTTP `423` until the prior work is complete and the scheduled date arrives.
+- Schedule rebalancing preserves completed history, then repacks only incomplete tasks against the learner's new daily minute capacity and updates the persisted target date and roadmap duration.
+- BullMQ retries delivery three times with exponential backoff. Successful delivery is written to `notification_logs`.

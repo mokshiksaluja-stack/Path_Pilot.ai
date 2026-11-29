@@ -46,7 +46,7 @@ Single reverse proxy entry point. Handles JWT authentication, request validation
 ai-orchestrator-service (Port 5001):
 
 Built with Python 3.12, FastAPI, and LangGraph.
-Runs an agentic StateGraph workflow powered by Google Gemini 2.5 Flash (`gemini-2.5-flash`).
+Runs an agentic StateGraph workflow powered by Google Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`).
 Enforces schema validation with Pydantic (`BaseModel`) and structured outputs.
 Checks & writes hashed roadmap outputs to Redis Cache (7-day TTL).
 roadmap-core-service (Port 5002):

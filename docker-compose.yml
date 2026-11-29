@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -36,6 +34,141 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  roadmap-core:
+    build: ./roadmap-core-service
+    restart: unless-stopped
+    environment:
+      PORT: 5002
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-pathpilot_db}?schema=public
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+    ports:
+      - "5002:5002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pathpilot-network
+
+  ai-orchestrator:
+    build: ./ai-orchestrator-service
+    restart: unless-stopped
+    environment:
+      PORT: 5001
+      ENVIRONMENT: production
+      AI_PROVIDER_ORDER: ${AI_PROVIDER_ORDER:-gemini,groq,openrouter}
+      AI_PROVIDER_TIMEOUT_SECONDS: ${AI_PROVIDER_TIMEOUT_SECONDS:-90}
+      AI_PROVIDER_COOLDOWN_SECONDS: ${AI_PROVIDER_COOLDOWN_SECONDS:-60}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openrouter/free}
+      OPENROUTER_SITE_URL: ${OPENROUTER_SITE_URL:-http://localhost:3000}
+      OPENROUTER_APP_NAME: ${OPENROUTER_APP_NAME:-PathPilot AI}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.3}
+      REDIS_URL: redis://redis:6379/0
+      CACHE_TTL_SECONDS: 604800
+      CORS_ORIGIN: http://localhost:3000
+    ports:
+      - "5001:5001"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - pathpilot-network
+
+  api-gateway:
+    build: ./api-gateway
+    restart: unless-stopped
+    environment:
+      PORT: 5050
+      NODE_ENV: production
+      CORE_SERVICE_URL: http://roadmap-core:5002
+      AI_SERVICE_URL: http://ai-orchestrator:5001
+      AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-180000}
+      REDIS_URL: redis://redis:6379
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      CORS_ORIGIN: http://localhost:3000
+      RATE_LIMIT_WINDOW_SECONDS: 60
+      RATE_LIMIT_MAX_REQUESTS: 30
+    ports:
+      - "5050:5050"
+    depends_on:
+      redis:
+        condition: service_healthy
+      roadmap-core:
+        condition: service_started
+      ai-orchestrator:
+        condition: service_started
+    networks:
+      - pathpilot-network
+
+  notification-worker:
+    build: ./notification-worker
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QUEUE_NAME: daily_reminder_queue
+      CORE_SERVICE_URL: http://roadmap-core:5002
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-mock}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v27.0}
+      META_WHATSAPP_PHONE_NUMBER_ID: ${META_WHATSAPP_PHONE_NUMBER_ID:-}
+      META_WHATSAPP_ACCESS_TOKEN: ${META_WHATSAPP_ACCESS_TOKEN:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+      roadmap-core:
+        condition: service_started
+    networks:
+      - pathpilot-network
+
+  notification-scheduler:
+    build: ./notification-worker
+    command: ["node", "src/scheduler.js"]
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QUEUE_NAME: daily_reminder_queue
+      CORE_SERVICE_URL: http://roadmap-core:5002
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      DAILY_REMINDER_CRON: ${DAILY_REMINDER_CRON:-0 9 * * *}
+      REMINDER_TIMEZONE: ${REMINDER_TIMEZONE:-Asia/Kolkata}
+    depends_on:
+      redis:
+        condition: service_healthy
+      roadmap-core:
+        condition: service_started
+    networks:
+      - pathpilot-network
+
+  client:
+    build:
+      context: ./client
+      args:
+        VITE_API_GATEWAY_URL: http://localhost:5050
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - pathpilot-network
 
 volumes:
   postgres_data:

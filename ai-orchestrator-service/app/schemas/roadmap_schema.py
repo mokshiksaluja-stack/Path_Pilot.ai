@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -47,7 +47,27 @@ class TaskSchema(BaseModel):
     resource_url: Optional[str] = Field(
         default=None,
         alias="resourceUrl",
-        description="Curated documentation, tutorial, or GitHub reference link"
+        description="Backward-compatible primary documentation link"
+    )
+    documentation_url: Optional[str] = Field(
+        default=None,
+        alias="documentationUrl",
+        description="Direct official documentation or authoritative written tutorial"
+    )
+    documentation_title: Optional[str] = Field(
+        default=None,
+        alias="documentationTitle",
+        description="Human-readable title for the written resource"
+    )
+    video_url: Optional[str] = Field(
+        default=None,
+        alias="videoUrl",
+        description="Specific YouTube lesson or topic-focused YouTube search URL"
+    )
+    video_title: Optional[str] = Field(
+        default=None,
+        alias="videoTitle",
+        description="Human-readable title for the video resource"
     )
 
 
@@ -116,9 +136,24 @@ class GeneratedRoadmapEnvelope(BaseModel):
     )
     cached: bool = Field(
         default=False,
-        description="Flag indicating whether roadmap was served from Redis cache (<15ms)"
+        description="Flag indicating whether roadmap was served from Redis without an LLM call"
     )
     roadmap: RoadmapSchema = Field(
         ...,
         description="Complete structured roadmap payload"
+    )
+    agent_trace: list[dict[str, Any]] = Field(
+        default_factory=list,
+        alias="agentTrace",
+        description="Auditable execution result for each specialized roadmap agent"
+    )
+    provider_trace: list[dict[str, Any]] = Field(
+        default_factory=list,
+        alias="providerTrace",
+        description="Non-sensitive record of provider attempts, fallbacks, models, and latency"
+    )
+    cache_info: dict[str, Any] = Field(
+        default_factory=dict,
+        alias="cache",
+        description="Measured Redis lookup outcome, latency, and non-sensitive key fingerprint"
     )

@@ -1,23 +1,33 @@
 # Dependencies
 node_modules/
+*/node_modules/
 .venv/
+*/.venv/
 venv/
+*/venv/
 env/
+*/env/
 ENV/
 
 # Environment Variables
 .env
+*.env
 .env.*
 !.env.example
+!*/.env.example
 
 # OS Files
 .DS_Store
+**/.DS_Store
 Thumbs.db
 
 # Build Artifacts
 dist/
 build/
 .vite/
+*/dist/
+*/build/
+*/.vite/
 
 # Logs
 *.log
@@ -27,8 +37,11 @@ yarn-error.log*
 
 # Python bytecode & cache
 __pycache__/
+**/__pycache__/
 *.py[cod]
+**/*.py[cod]
 *$py.class
+**/*$py.class
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
