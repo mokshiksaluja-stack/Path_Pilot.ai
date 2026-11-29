@@ -27,13 +27,12 @@ async def init_redis_client() -> Optional[aioredis.Redis]:
             socket_connect_timeout=2.0,
         )
         # Test connection ping
-        await _redis_client.ping()
-        logger.info("Connected successfully to Redis broker at %s", settings.REDIS_URL)
+        logger.info("Redis cache connection pool configured")
         return _redis_client
     except Exception as exc:
         logger.warning(
             "Redis connection failed (%s). System will run with caching disabled.",
-            exc,
+            type(exc).__name__,
         )
         _redis_client = None
         return None

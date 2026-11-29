@@ -1,9 +1,11 @@
 const Redis = require('ioredis');
 
-const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
+const redisUrl = process.env.REDIS_URL ||
+  `redis://${process.env.REDIS_HOST || 'localhost'}:${process.env.REDIS_PORT || '6379'}`;
 
 const redis = new Redis(redisUrl, {
   maxRetriesPerRequest: 3,
+  commandTimeout: 2000,
   retryStrategy(times) {
     const delay = Math.min(times * 200, 2000);
     return delay;
@@ -18,7 +20,7 @@ const redis = new Redis(redisUrl, {
 });
 
 redis.on('connect', () => {
-  console.log(`⚡ [API Gateway] Connected successfully to Redis broker at ${redisUrl}`);
+  console.log('[API Gateway] Connected to Redis');
 });
 
 redis.on('error', (err) => {

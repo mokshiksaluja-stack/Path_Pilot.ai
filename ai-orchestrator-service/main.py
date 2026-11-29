@@ -1,7 +1,9 @@
+from asyncio import wait_for
 from contextlib import asynccontextmanager
 from datetime import datetime
 import logging
-from fastapi import FastAPI
+import os
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import adapt_router, notes_router, roadmap_router
 from app.config.settings import get_settings
@@ -63,14 +65,22 @@ app.add_middleware(
 
 # Health Check Probe
 @app.get("/health", tags=["Monitoring"])
-async def health_check():
+async def health_check(response: Response):
     """
     Health probe checking service status, model configuration, and Redis broker connectivity.
     """
     from app.services.redis_cache import _redis_client
-    redis_status = "CONNECTED" if _redis_client is not None else "DISCONNECTED"
+    redis_status = "DISCONNECTED"
+    if _redis_client is not None:
+        try:
+            if await wait_for(_redis_client.ping(), timeout=0.75):
+                redis_status = "CONNECTED"
+        except Exception:
+            pass
 
     provider_status = get_provider_router().status()
+    if not provider_status["configured"]:
+        response.status_code = 503
     return {
         "service": "ai-orchestrator-service",
         "status": "HEALTHY" if provider_status["configured"] else "DEGRADED",
@@ -99,4 +109,4 @@ async def root():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=settings.PORT)
+    uvicorn.run(app, host=os.getenv("HOST", "0.0.0.0"), port=settings.PORT)

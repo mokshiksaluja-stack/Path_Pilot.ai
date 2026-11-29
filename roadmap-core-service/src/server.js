@@ -7,6 +7,9 @@ const prisma = require('./config/prisma');
 
 const app = express();
 const PORT = process.env.PORT || 5002;
+if (process.env.NODE_ENV === 'production' && (process.env.INTERNAL_SERVICE_TOKEN || '').length < 32) {
+  throw new Error('INTERNAL_SERVICE_TOKEN must be configured with at least 32 characters in production');
+}
 
 // Middleware
 app.use(cors());
@@ -28,7 +31,6 @@ app.get('/health', async (req, res) => {
       service: 'roadmap-core-service',
       status: 'UNHEALTHY',
       database: 'DISCONNECTED',
-      error: err.message,
     });
   }
 });

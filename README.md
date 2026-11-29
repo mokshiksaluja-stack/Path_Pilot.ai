@@ -2,6 +2,8 @@
 
 PathPilot turns a learning goal into a persisted, adaptive roadmap of short daily tasks. The application includes authenticated multi-agent roadmap generation, PostgreSQL progress and streak tracking, schedule rebalancing, Redis caching and rate limiting, milestone revision notes, and BullMQ notification jobs.
 
+See the [production deployment guide](RAILWAY_DEPLOYMENT_GUIDE.md) for Railway settings, provider credentials, and staging checks.
+
 ## Architecture
 
 | Service | Port | Responsibility |
@@ -43,11 +45,11 @@ Required production values:
 - `DATABASE_URL` and `REDIS_URL`.
 - `CORS_ORIGIN`: the exact client origin.
 
-SMTP variables are optional. Without them, email is simulated while queue processing and PostgreSQL audit logging remain live.
+Use Resend or SMTP for live email. Without an email provider, queue processing and PostgreSQL audit logging record simulated delivery.
 
 Automatic email reminders are registered as a durable BullMQ job scheduler. Configure `DAILY_REMINDER_CRON` (default `0 9 * * *`) and `REMINDER_TIMEZONE` (default `Asia/Kolkata`). Each run selects at most one due task per learner and uses a per-user/per-date job ID to prevent duplicate reminders.
 
-WhatsApp uses one of two explicit modes:
+Outside production, WhatsApp uses one of two explicit modes:
 
 - `WHATSAPP_PROVIDER=mock` (default) simulates delivery and records the audit as `SIMULATED`.
 - `WHATSAPP_PROVIDER=meta` sends through the Meta WhatsApp Cloud API. Set `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_ACCESS_TOKEN`, and optionally `META_GRAPH_API_VERSION` (defaults to `v27.0`).
@@ -94,7 +96,8 @@ The complete stack has Dockerfiles and can be started from the repository root. 
 
 ```bash
 docker compose up --build
-docker compose exec roadmap-core npm run db:seed
+# Optional. Only run against a disposable local database because seeding resets its data.
+docker compose exec -e ALLOW_DEMO_SEED=true roadmap-core npm run db:seed
 ```
 
 The compose configuration refuses to start without the JWT and internal-service secrets. Configure at least one AI provider key before generating an uncached roadmap. The client remains at `http://localhost:3000`.

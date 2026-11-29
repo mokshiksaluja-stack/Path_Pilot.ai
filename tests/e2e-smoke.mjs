@@ -122,8 +122,14 @@ assert.equal(invalidNotification.response.status, 400);
 let notificationJobId = null;
 if (process.env.RUN_NOTIFICATION_DELIVERY === '1') {
   assert.ok(process.env.TEST_NOTIFICATION_EMAIL, 'TEST_NOTIFICATION_EMAIL is required for live notification verification');
+  const deliveryEmail = process.env.TEST_NOTIFICATION_EMAIL.trim().toLowerCase();
+  const deliveryAccount = await request('/api/v1/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ email: deliveryEmail, name: 'Delivery Test', password: crypto.randomUUID() }),
+  });
+  assert.equal(deliveryAccount.response.status, 201, 'Use an unused inbox address for delivery verification');
   const queued = await request('/api/v1/notifications/enqueue', {
-    method: 'POST', headers,
+    method: 'POST', headers: { authorization: `Bearer ${deliveryAccount.data.token}` },
     body: JSON.stringify({
       channel: 'EMAIL', recipient: process.env.TEST_NOTIFICATION_EMAIL, type: 'DAILY_REMINDER',
       payload: { taskTitle: task.title, estimatedMins: task.estimatedMins, resourceUrl: task.resourceUrl },

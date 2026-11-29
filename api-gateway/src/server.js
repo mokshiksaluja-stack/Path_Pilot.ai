@@ -14,6 +14,9 @@ const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 const PORT = process.env.PORT || 5050;
+if (process.env.TRUST_PROXY_HOPS) {
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
+}
 
 if (process.env.NODE_ENV === 'production') {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
@@ -91,7 +94,6 @@ const server = app.listen(PORT, () => {
   console.log(`🚀 [API Gateway] Running at http://localhost:${PORT}`);
   console.log(`📡 Core Service Proxy -> ${process.env.CORE_SERVICE_URL || 'http://localhost:5002'}`);
   console.log(`🧠 AI Service Proxy   -> ${process.env.AI_SERVICE_URL || 'http://localhost:5001'}`);
-  console.log(`⚡ Redis Broker       -> ${process.env.REDIS_URL || 'redis://localhost:6379'}`);
   console.log(`====================================================`);
 });
 

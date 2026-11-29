@@ -25,7 +25,7 @@ const worker = new Worker(
     if (job.name === 'DAILY_REMINDER_SWEEP') {
       return runDailyReminderSweep(notificationQueue);
     }
-    const result = await notificationService.processNotification(job.data);
+    const result = await notificationService.processNotification(job.data, job.id);
     return result;
   },
   {
