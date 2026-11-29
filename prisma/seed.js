@@ -17,7 +17,7 @@ async function main() {
   const demoUser = await prisma.user.create({
     data: {
       email: 'alex@pathpilot.ai',
-      passwordHash: '$2b$10$epRkM7qP7H.jW8rK03hQOODiZpQ5gAoxX7M8hE9b3rE5O2Z5s4J9q', // hashed 'password123'
+      passwordHash: '$2a$12$AIHgsF5fbNrK/x2dBSMxweEx56iVFYvm6ZIcokPubiLLFf9E3.0ny', // Password123!
       name: 'Alex Developer',
       currentStreak: 5,
       longestStreak: 12,

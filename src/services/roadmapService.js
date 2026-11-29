@@ -36,9 +36,9 @@ exports.createGoal = async ({ userId, title, description, targetDays, dailyHours
 };
 
 // 2. Fetch Goal by ID
-exports.getGoalById = async (goalId) => {
+exports.getGoalById = async (goalId, userId) => {
   const goal = await roadmapRepository.findGoalById(goalId);
-  if (!goal) {
+  if (!goal || (userId && goal.userId !== userId)) {
     const error = new Error('Goal not found');
     error.statusCode = 404;
     throw error;
@@ -51,8 +51,28 @@ exports.getUserGoals = async (userId) => {
   return await roadmapRepository.findGoalsByUserId(userId);
 };
 
+exports.getMilestoneForNotes = async (milestoneId, userId) => {
+  const milestone = await roadmapRepository.findMilestoneForNotes(milestoneId, userId);
+  if (!milestone) {
+    const error = new Error('Milestone not found');
+    error.statusCode = 404;
+    throw error;
+  }
+  return milestone;
+};
+
+exports.saveMilestoneNotes = async ({ milestoneId, userId, notes }) => {
+  await exports.getMilestoneForNotes(milestoneId, userId);
+  if (!notes || typeof notes !== 'object') {
+    const error = new Error('Structured milestone notes are required');
+    error.statusCode = 400;
+    throw error;
+  }
+  return roadmapRepository.saveMilestoneNotes(milestoneId, notes);
+};
+
 // 4. Complete Daily Task & Calculate Streak Metrics
-exports.completeTask = async (taskId, feedback) => {
+exports.completeTask = async (taskId, feedback, userId) => {
   const task = await roadmapRepository.findTaskWithDetails(taskId);
 
   if (!task) {
@@ -62,6 +82,11 @@ exports.completeTask = async (taskId, feedback) => {
   }
 
   const user = task.milestone.roadmap.goal.user;
+  if (userId && user.id !== userId) {
+    const error = new Error('Task not found');
+    error.statusCode = 404;
+    throw error;
+  }
 
   // Idempotent check: If already completed, return without double-bumping streak
   if (task.isCompleted) {
@@ -75,6 +100,20 @@ exports.completeTask = async (taskId, feedback) => {
       streakUpdated: false,
       alreadyCompleted: true,
     };
+  }
+
+  const activeTask = await roadmapRepository.findFirstPendingTaskForGoal(task.milestone.roadmap.goal.id);
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const taskDate = task.scheduledDate ? new Date(task.scheduledDate) : null;
+  const activeDateKey = activeTask?.scheduledDate ? new Date(activeTask.scheduledDate).toISOString().slice(0, 10) : null;
+  const taskDateKey = taskDate ? taskDate.toISOString().slice(0, 10) : null;
+  const belongsToActiveBatch = task.dayNumber === activeTask?.dayNumber
+    || (activeDateKey && taskDateKey && activeDateKey === taskDateKey);
+  if (!activeTask || !belongsToActiveBatch || (taskDate && taskDate > endOfToday)) {
+    const error = new Error('This task is locked. Complete today\'s learning before moving ahead.');
+    error.statusCode = 423;
+    throw error;
   }
 
   // Streak Engine: Calendar Day Math
@@ -124,4 +163,87 @@ exports.completeTask = async (taskId, feedback) => {
     feedback,
     streakUpdates
   );
+};
+
+exports.rebalanceGoal = async ({ goalId, userId, missedDays, currentPaceHours }) => {
+  const days = Number.parseInt(missedDays, 10);
+  const paceHours = Number.parseFloat(currentPaceHours);
+  if (!Number.isInteger(days) || days < 1 || days > 30) {
+    const error = new Error('missedDays must be an integer between 1 and 30');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!Number.isFinite(paceHours) || paceHours < 0.5 || paceHours > 12) {
+    const error = new Error('currentPaceHours must be between 0.5 and 12 hours');
+    error.statusCode = 400;
+    throw error;
+  }
+  const goal = await roadmapRepository.rebalanceGoal(goalId, userId, days, paceHours);
+  if (!goal) {
+    const error = new Error('Goal not found');
+    error.statusCode = 404;
+    throw error;
+  }
+  return goal;
+};
+
+exports.createNotificationLog = async ({ userId, channel, status }) => {
+  if (!userId || !['EMAIL', 'WHATSAPP'].includes(channel) || !['SENT', 'FAILED', 'SIMULATED'].includes(status)) {
+    const error = new Error('Valid userId, channel, and status are required');
+    error.statusCode = 400;
+    throw error;
+  }
+  return roadmapRepository.createNotificationLog({ userId, channel, status });
+};
+
+exports.findUserForAuthentication = async (email) => {
+  if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+    const error = new Error('A valid email is required');
+    error.statusCode = 400;
+    throw error;
+  }
+  return roadmapRepository.findUserByEmail(email);
+};
+
+exports.createUser = async ({ email, name, passwordHash }) => {
+  if (!email || !passwordHash || !name) {
+    const error = new Error('email, name, and passwordHash are required');
+    error.statusCode = 400;
+    throw error;
+  }
+  const existing = await roadmapRepository.findUserByEmail(email);
+  if (existing) {
+    const error = new Error('An account with this email already exists');
+    error.statusCode = 409;
+    throw error;
+  }
+  return roadmapRepository.createUser({ email, name, passwordHash });
+};
+
+exports.getDailyReminderCandidates = async () => {
+  const users = await roadmapRepository.findUsersWithActiveRoadmaps();
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+
+  return users.flatMap((user) => {
+    for (const goal of user.goals) {
+      const pendingTasks = (goal.roadmap?.milestones || [])
+        .flatMap((milestone) => milestone.dailyTasks || [])
+        .sort((a, b) => new Date(a.scheduledDate || 0) - new Date(b.scheduledDate || 0) || a.dayNumber - b.dayNumber);
+      const task = pendingTasks.find((candidate) => !candidate.scheduledDate || new Date(candidate.scheduledDate) <= endOfToday);
+      if (task) {
+        return [{
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          currentStreak: user.currentStreak,
+          goalTitle: goal.title,
+          taskTitle: task.title,
+          estimatedMins: task.estimatedMins,
+          resourceUrl: task.documentationUrl || task.resourceUrl,
+        }];
+      }
+    }
+    return [];
+  });
 };
